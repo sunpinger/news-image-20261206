@@ -1,167 +1,226 @@
 # -*- coding: utf-8 -*-
-"""Render the 6 December 2026 world-news infographic to entry.png (24 stories).
+"""Render the 6 December 2026 world-news infographic to entry.png.
 
-Layout: 1024x1024, ~32 px margins, 16 px column gap (~309 px columns); a masthead
-naming the full date, 3 lead headlines, then a 3x7 grid of 21 briefs (no ticker),
-then a sources footer.  Date 54-58 px, headlines 30 px, body 23 px on a 24 px
-line, each item at most 3 lines (subject + action first, a decisive fact after).
-
-Deterministic: fixed canvas, integer layout, bundled IBM Plex fonts, no
-randomness, no network.  Run:  python3 render.py [out_path]
+Deterministic: fixed 1024x1024 canvas, integer layout, bundled IBM Plex fonts,
+no randomness, no network.  Run:  python3 render.py [out_path]
 """
+
 import os
 import sys
 from PIL import Image, ImageDraw, ImageFont
+
+import news_data as D
 from icons import draw_icon
 
 W = H = 1024
 HERE = os.path.dirname(os.path.abspath(__file__))
 
-BG=(246,243,234); CARD=(252,251,247); INK=(24,24,23); MUTED=(88,85,78)
-RULE=(203,199,187); RED=(179,38,30); SHADOW=(223,219,208)
-CAT={"conflict":(168,52,40),"security":(43,60,104),"disaster":(166,78,36),
-     "politics":(44,88,140),"election":(124,62,118),"climate":(44,122,88),
-     "tech":(16,104,112),"world":(92,90,96),"sport":(38,116,116),
-     "economy":(170,116,26),"energy":(150,92,30)}
+# ---- palette --------------------------------------------------------------
+BG      = (246, 243, 234)   # warm newsprint
+CARD    = (252, 251, 247)   # near-white card
+INK     = (22, 22, 21)
+MUTED   = (96, 93, 85)
+RULE    = (206, 202, 191)
+RED     = (179, 38, 30)
+SHADOW  = (224, 220, 209)
 
-def vf(s,v):
-    f=ImageFont.truetype(os.path.join(HERE,"fonts","IBMPlexSans-VF.ttf"),s); f.set_variation_by_name(v); return f
-def serif(s): return ImageFont.truetype(os.path.join(HERE,"fonts","IBMPlexSerif-Bold.ttf"),s)
-SANS_REG=lambda s:vf(s,"Regular"); SANS_MED=lambda s:vf(s,"Medium")
-SANS_BOLD=lambda s:vf(s,"Bold")
+CAT = {
+    "conflict": (168, 52, 40),
+    "security": (43, 60, 104),
+    "disaster": (166, 78, 36),
+    "politics": (44, 88, 140),
+    "election": (124, 62, 118),
+    "climate":  (44, 122, 88),
+    "tech":     (18, 108, 110),
+    "world":    (92, 90, 96),
+    "sport":    (36, 118, 118),
+}
 
-def trk(d,xy,t,f,fill,sp=3):
-    x,y=xy
-    for ch in t:
-        d.text((x,y),ch,font=f,fill=fill); x+=d.textlength(ch,font=f)+sp
+# ---- fonts ----------------------------------------------------------------
+def _vf(size, variation):
+    f = ImageFont.truetype(os.path.join(HERE, "fonts", "IBMPlexSans-VF.ttf"), size)
+    f.set_variation_by_name(variation)
+    return f
 
-def wrap(d,t,f,mw):
-    out,cur=[],""
-    for w in t.split():
-        q=w if not cur else cur+" "+w
-        if d.textlength(q,font=f)<=mw: cur=q
+def _serif(size, weight="Bold"):
+    name = "IBMPlexSerif-Bold.ttf" if weight == "Bold" else "IBMPlexSerif-SemiBold.ttf"
+    return ImageFont.truetype(os.path.join(HERE, "fonts", name), size)
+
+SANS_REG  = lambda s: _vf(s, "Regular")
+SANS_MED  = lambda s: _vf(s, "Medium")
+SANS_SEMI = lambda s: _vf(s, "SemiBold")
+SANS_BOLD = lambda s: _vf(s, "Bold")
+SERIF     = _serif
+
+# ---- text helpers ---------------------------------------------------------
+def draw_tracked(d, xy, text, font, fill, tracking=2):
+    x, y = xy
+    for ch in text:
+        d.text((x, y), ch, font=font, fill=fill)
+        x += d.textlength(ch, font=font) + tracking
+
+def tracked_width(d, text, font, tracking=2):
+    w = 0
+    for ch in text:
+        w += d.textlength(ch, font=font) + tracking
+    return max(0, w - tracking)
+
+def wrap(d, text, font, maxw):
+    words = text.split()
+    lines, cur = [], ""
+    for wd in words:
+        test = wd if not cur else cur + " " + wd
+        if d.textlength(test, font=font) <= maxw:
+            cur = test
         else:
-            if cur: out.append(cur)
-            cur=w
-    if cur: out.append(cur)
-    return out
+            if cur:
+                lines.append(cur)
+            cur = wd
+    if cur:
+        lines.append(cur)
+    return lines
 
-def fit(d,t,f,mw,ml):
-    L=wrap(d,t,f,mw)
-    if len(L)<=ml: return L
-    k=L[:ml]
-    while d.textlength(k[-1]+"\u2026",font=f)>mw and " " in k[-1]: k[-1]=k[-1].rsplit(" ",1)[0]
-    k[-1]+="\u2026"; return k
+def fit_lines(d, text, font, maxw, maxlines):
+    lines = wrap(d, text, font, maxw)
+    if len(lines) <= maxlines:
+        return lines
+    kept = lines[:maxlines]
+    last = kept[-1]
+    while d.textlength(last + "\u2026", font=font) > maxw and " " in last:
+        last = last.rsplit(" ", 1)[0]
+    kept[-1] = last + "\u2026"
+    return kept
 
-def lines(d,xy,L,f,fill,lh):
-    x,y=xy
-    for ln in L: d.text((x,y),ln,font=f,fill=fill); y+=lh
+def draw_lines(d, xy, lines, font, fill, lh):
+    x, y = xy
+    for ln in lines:
+        d.text((x, y), ln, font=font, fill=fill)
+        y += lh
     return y
 
-def globe(d,cx,cy,r,col):
-    d.ellipse([cx-r,cy-r,cx+r,cy+r],outline=col,width=3)
-    d.line([cx-r,cy,cx+r,cy],fill=col,width=2)
-    d.ellipse([cx-r*.42,cy-r,cx+r*.42,cy+r],outline=col,width=2)
+# ---- decorative -----------------------------------------------------------
+def draw_globe(d, cx, cy, r, col):
+    d.ellipse([cx - r, cy - r, cx + r, cy + r], outline=col, width=3)
+    d.line([cx - r, cy, cx + r, cy], fill=col, width=2)
+    d.ellipse([cx - r * 0.42, cy - r, cx + r * 0.42, cy + r], outline=col, width=2)
+    d.arc([cx - r, cy - r * 0.55, cx + r, cy + r * 0.55], 0, 180, fill=col, width=2)
+    d.arc([cx - r, cy - r * 0.55, cx + r, cy + r * 0.55], 180, 360, fill=col, width=2)
 
-DATE="6 December 2026"; KICKER="THE WORLD IN ONE IMAGE"
+# ---- cards ----------------------------------------------------------------
+def card(d, x, y, w, h, s, big):
+    col = CAT.get(s["cat"], MUTED)
+    pad = 18 if big else 14
+    bar = 8 if big else 6
+    icon = 60 if big else 46
+    # shadow + body
+    d.rounded_rectangle([x + 3, y + 4, x + w + 3, y + h + 4], radius=10, fill=SHADOW)
+    d.rounded_rectangle([x, y, x + w, y + h], radius=10, fill=CARD)
+    # top accent bar
+    d.rounded_rectangle([x, y, x + w, y + bar + 6], radius=10, fill=col)
+    d.rectangle([x, y + bar, x + w, y + bar + 6], fill=col)
+    # icon tile (top-right)
+    ix = x + w - pad - icon
+    iy = y + bar + 10
+    d.rounded_rectangle([ix, iy, ix + icon, iy + icon], radius=8, fill=col)
+    draw_icon(d, ix + icon * 0.14, iy + icon * 0.14, icon * 0.72, s["icon"], CARD, col)
+    # region / place kicker (top-left, clipped before the icon)
+    tk_font = SANS_BOLD(17) if big else SANS_BOLD(14)
+    tag_y = y + bar + 12
+    avail = ix - (x + pad) - 8
+    if d.textlength(s["region"], font=tk_font) <= avail:
+        d.text((x + pad, tag_y), s["region"], font=tk_font, fill=col)
+        tag_w = d.textlength(s["region"], font=tk_font) + 7
+        place_font = SANS_MED(15) if big else SANS_MED(12)
+        ptext = "  " + s["place"]
+        if tag_w + d.textlength(ptext, font=place_font) <= avail:
+            d.text((x + pad + tag_w, tag_y + (3 if big else 1)), ptext, font=place_font, fill=MUTED)
+    # headline
+    hfont = SERIF(31) if big else SERIF(23)
+    hx = x + pad
+    hy = iy + icon + (10 if big else 8)
+    hw = w - 2 * pad
+    hlines = fit_lines(d, s["headline"], hfont, hw, 3 if big else 2)
+    hlh = 37 if big else 28
+    y2 = draw_lines(d, (hx, hy), hlines, hfont, INK, hlh)
+    # detail
+    dfont = SANS_REG(19) if big else SANS_REG(15)
+    dlh = 24 if big else 20
+    dlines = fit_lines(d, s["detail"], dfont, hw, 3 if big else 2)
+    draw_lines(d, (hx, y2 + (8 if big else 6)), dlines, dfont, MUTED, dlh)
 
-# 3 lead stories (verified: make.fun news edition 2026-12-06)
-LEADS=[
- dict(region="MIDDLE EAST",place="HORMUZ",cat="conflict",icon="tanker",
-   headline="Five tankers ablaze in Hormuz",
-   detail="IRGC: tankers burned; oil flow far below pre-war."),
- dict(region="ASIA",place="CHINA",cat="security",icon="satellite",
-   headline="US: China space test \u2018brazen\u2019",
-   detail="A satellite fired at a missile, a US admiral says."),
- dict(region="EUROPE",place="AZORES",cat="disaster",icon="flood",
-   headline="Cars swept by Azores floods",
-   detail="Rain swamps S\u00e3o Miguel; five hurt, dozens homeless."),
-]
+# ---- main -----------------------------------------------------------------
+def build(out_path):
+    img = Image.new("RGB", (W, H), BG)
+    d = ImageDraw.Draw(img)
+    M = 28
+    right = W - M
+    cw = right - M
 
-# 21 briefs: (region, category, sentence) -- subject+action, then a decisive fact
-BODY=[
- ("AMERICAS","politics","Chavistas stone Machado\u2019s convoy; nobody hurt, she says."),
- ("AFRICA","election","Gambia votes with marbles; Barrow seeks a third term."),
- ("ASIA","politics","India: 7 states ratify women\u2019s quota; 14 needed."),
- ("OCEANIA","climate","Australia bakes above 40\u00b0C; total fire bans in NSW."),
- ("AFRICA","conflict","Nigeria: 30+ killed in Plateau attacks; state blames bandits."),
- ("WORLD","tech","OpenAI, Anthropic models find internet encryption flaws."),
- ("MIDDLE EAST","sport","F1: Hadjar takes first pole for Abu Dhabi finale."),
- ("AMERICAS","economy","Pentagon puts $58.3bn price tag on munitions gap."),
- ("AMERICAS","sport","Georgia beats Texas 34-17 for third straight SEC title."),
- ("WORLD","world","UN: 75 states urge human control of AI weapons."),
- ("MIDDLE EAST","conflict","Beirut: Hezbollah backers block roads for a fifth day."),
- ("AMERICAS","economy","Modi heads to Ottawa as India\u2013Canada trade deal nears."),
- ("MIDDLE EAST","politics","Eisenkot adds six Bennett MKs; Yashar 27 seats, level with Likud."),
- ("EUROPE","sport","Snooker: Judd Trump to face world No.1 Wu Yize in UK final."),
- ("AFRICA","conflict","Sudan army vows to respect UN, aid sites after Nyala strike."),
- ("ASIA","politics","Ladakh hill council vote draws 72% turnout; 100 seats."),
- ("EUROPE","economy","EBRD: Ukraine\u2019s NABU, SAPO graft bodies probe all levels."),
- ("WORLD","economy","India\u2013UK seek fix for bulk Scotch tariff stuck at 150%."),
- ("ASIA","tech","Singapore: StanChart app, online banking down; MAS cited cyber step."),
- ("MIDDLE EAST","energy","CIA chief: Iran to lose all oil revenue by year-end."),
- ("WORLD","world","Doha: Iran\u2019s Araghchi says Gulf needs new collective security."),
-]
+    # ---------- masthead ----------
+    d.rectangle([M, 18, right, 23], fill=RED)
+    # eyebrow
+    eb = SANS_BOLD(22)
+    draw_tracked(d, (M, 32), D.KICKER, eb, RED, tracking=3)
+    # right eyebrow block
+    sbm = SANS_MED(17)
+    label = "ONE DAY \u00b7 SIX CONTINENTS"
+    d.text((right - d.textlength(label, font=sbm), 36), label, font=sbm, fill=MUTED)
+    # date
+    datef = SERIF(78)
+    d.text((M - 3, 54), D.DATE_MAIN, font=datef, fill=INK)
+    # weekday + globe on the right
+    draw_globe(d, right - 40, 96, 34, RED)
+    wd = SANS_BOLD(20)
+    d.text((M, 142), D.DATE_EYEBROW, font=wd, fill=RED)
+    # rule
+    d.rectangle([M, 168, right, 171], fill=INK)
+    # subhead
+    subf = SANS_MED(20)
+    d.text((M, 180), D.SUBHEAD, font=subf, fill=MUTED)
 
-SOURCES=("Sources: Al Jazeera \u00b7 AP \u00b7 Reuters \u00b7 BBC \u00b7 Times of India \u00b7 CNA \u00b7 ABC \u00b7 AFP")
-FOOTNOTE="All events reported Sunday 6 December 2026 (any time zone)."
+    # ---------- lead row ----------
+    top = 212
+    gap = 14
+    lh_ = 300
+    lw = (cw - 2 * gap) // 3
+    for i, s in enumerate(D.LEADS):
+        card(d, M + i * (lw + gap), top, lw, lh_, s, big=True)
 
-def build(out):
-    img=Image.new("RGB",(W,H),BG); d=ImageDraw.Draw(img)
-    M=32; right=W-M; cw=right-M; gap=16
-    colw=(cw-2*gap)//3
+    # ---------- card grid (2 x 3) ----------
+    gtop = top + lh_ + 12
+    ch_ = 186
+    for i, s in enumerate(D.CARDS):
+        r = i // 3
+        c = i % 3
+        card(d, M + c * (lw + gap), gtop + r * (ch_ + 12), lw, ch_, s, big=False)
 
-    # masthead
-    d.rectangle([M,14,right,20],fill=RED)
-    trk(d,(M,26),"SUNDAY \u00b7 "+KICKER,SANS_BOLD(22),RED,2)
-    lab="24 STORIES \u00b7 SIX CONTINENTS"; lf=SANS_MED(16)
-    d.text((right-72-d.textlength(lab,font=lf),30),lab,font=lf,fill=MUTED)
-    d.text((M-3,48),DATE,font=serif(56),fill=INK)
-    globe(d,right-34,70,30,RED)
-    d.rectangle([M,116,right,119],fill=INK)
+    # ---------- ticker (wraps to two lines) ----------
+    ty = gtop + 2 * ch_ + 12 + 10
+    d.rectangle([M, ty, right, ty + 2], fill=RULE)
+    lab = SANS_BOLD(14)
+    d.text((M, ty + 8), "ALSO ON 6 DEC", font=lab, fill=RED)
+    x0 = M + d.textlength("ALSO ON 6 DEC   ", font=lab)
+    tick_font = SANS_MED(14)
+    items = "   \u00b7   ".join(D.TICKER)
+    tlines = wrap(d, items, tick_font, right - x0)[:2]
+    for i, ln in enumerate(tlines):
+        d.text((M if i else x0, ty + 8 + i * 19), ln, font=tick_font, fill=INK)
 
-    # 3 leads
-    y=126; lh=166; pad=14
-    for i,s in enumerate(LEADS):
-        x=M+i*(colw+gap); col=CAT[s["cat"]]
-        d.rounded_rectangle([x+3,y+4,x+colw+3,y+lh+4],radius=10,fill=SHADOW)
-        d.rounded_rectangle([x,y,x+colw,y+lh],radius=10,fill=CARD)
-        d.rounded_rectangle([x,y,x+colw,y+7],radius=10,fill=col); d.rectangle([x,y+4,x+colw,y+7],fill=col)
-        icon=44; ix=x+colw-12-icon; iy=y+14
-        d.rounded_rectangle([ix,iy,ix+icon,iy+icon],radius=7,fill=col)
-        draw_icon(d,ix+icon*.16,iy+icon*.16,icon*.70,s["icon"],CARD,col)
-        tk=SANS_BOLD(16); d.text((x+pad,y+14),s["region"],font=tk,fill=col)
-        tw=d.textlength(s["region"],font=tk)+6
-        d.text((x+pad+tw,y+16),"\u00b7 "+s["place"],font=SANS_MED(13),fill=MUTED)
-        hf=serif(30); hw=colw-2*pad
-        hl=fit(d,s["headline"],hf,hw,2); y2=lines(d,(x+pad,y+36),hl,hf,INK,34)
-        bf=SANS_REG(20)
-        bl=fit(d,s["detail"],bf,hw,2); lines(d,(x+pad,y2+4),bl,bf,MUTED,23)
+    # ---------- footer ----------
+    fy = H - 56
+    d.rectangle([M, fy, right, fy + 2], fill=RULE)
+    d.text((M, fy + 9), D.SOURCES, font=SANS_MED(14), fill=MUTED)
+    d.text((M, fy + 30), D.FOOTNOTE, font=SANS_MED(14), fill=MUTED)
+    # small caption right
+    cap = "Info: make.fun news edition"
+    cf = SANS_MED(13)
+    d.text((right - d.textlength(cap, font=cf), fy + 30), cap, font=cf, fill=(150, 146, 135))
 
-    # 3 x 7 body grid
-    btop=126+lh+10
-    rowh=94
-    for idx,(region,cat,text) in enumerate(BODY):
-        c=idx%3; r=idx//3
-        x=M+c*(colw+gap); y=btop+r*rowh; col=CAT.get(cat,MUTED)
-        if r>0: d.rectangle([M, y, right, y+1], fill=(226,222,211))
-        d.rectangle([x, y+6, x+3, y+rowh-8], fill=col)
-        d.text((x+11,y+3),region,font=SANS_BOLD(12),fill=col)
-        bf=SANS_MED(23)
-        bl=fit(d,text,bf,colw-16,3)
-        lines(d,(x+11,y+18),bl,bf,INK,24)
-
-    # footer
-    fy=H-52
-    d.rectangle([M,fy,right,fy+2],fill=RULE)
-    d.text((M,fy+7),SOURCES,font=SANS_MED(16),fill=MUTED)
-    d.text((M,fy+28),FOOTNOTE,font=SANS_MED(13),fill=MUTED)
-    cap="Info: make.fun news edition"
-    d.text((right-d.textlength(cap,font=SANS_MED(13)),fy+28),cap,font=SANS_MED(13),fill=(150,146,135))
-
-    img.save(out,format="PNG",optimize=False)
+    img.save(out_path, format="PNG", optimize=False)
     return img
 
-if __name__=="__main__":
-    out=sys.argv[1] if len(sys.argv)>1 else os.path.join(HERE,"entry.png")
-    build(out); print("wrote",out,os.path.getsize(out),"bytes")
+if __name__ == "__main__":
+    out = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "entry.png")
+    build(out)
+    sz = os.path.getsize(out)
+    print("wrote", out, sz, "bytes")
