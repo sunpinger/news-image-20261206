@@ -6,9 +6,9 @@
 
 **“Sum up 6 December's world news in one image.”** An entry for make.fun's
 `news-image-20261206` bounty: a single 1024×1024 infographic that sketches the
-world's news of **Sunday 6 December 2026** — ten dated stories from six
-continents plus a brief of six more, with the date named, every card labelled by
-region and field, and every story traced to the outlets that reported it.
+world's news of **Sunday 6 December 2026** — fifteen dated stories from six
+continents, with the full date named, every story numbered and traced to the
+outlets that reported it.
 
 The entry runs as a program: `main.py` writes exactly one image,
 `/output/entry.png`, with the standard library only and no network, and its two
@@ -31,18 +31,22 @@ python3 validate.py entry.png              # PNG integrity, size and dimension c
 
 ## The image
 
-One page, top to bottom:
+An asymmetric newspaper front page (15 dated stories, 1 + 2 + 3 + 3 + 6):
 
-- **Masthead** — the day in full: **SUNDAY · 6 December 2026**, over the line
-  “The world in one image · one day · six continents”.
-- **Three lead stories** — the Strait of Hormuz tanker fires, the US calling
-  China's space-weapon test “brazen”, and the Azores flash floods.
-- **Six supporting cards** — Venezuela (Machado convoy), The Gambia (marble
-  election), India (women's-quota ratification), Australia (40 °C heatwave),
-  Nigeria (Plateau attacks) and AI (encryption flaws found by OpenAI/Anthropic).
-- **“Also on 6 Dec”** one-line ticker — six more dated events (F1, Pentagon
-  budget, SEC title, UN AI-weapons talks, Beirut protests, India–Canada trade).
-- **Footer** — sources and “all events reported Sunday 6 December 2026”.
+- **Masthead** — the day in full: **SUNDAY · 6 December 2026**, with
+  “15 stories · 6 continents · 10 fields · any time zone”.
+- **Hero** — lead story with a flat illustration: *Five oil tankers ablaze in
+  the Strait of Hormuz*, beside two secondaries (China's “brazen” space-weapon
+  test, the Azores floods).
+- **Feature row** — Machado convoy (Venezuela), Gambia's marble election,
+  India's women's quota — each with a numbered spot panel.
+- **Compact row** — Nigeria's Plateau killings, Australia's 40 °C heatwave and
+  the AI encryption flaws.
+- **“Where it happened” map** with numbered pins, and an “Also on Sunday”
+  brief of six more (F1, Pentagon budget, SEC title, UN AI-weapons talks,
+  Beirut protests, India–Canada trade).
+- **Status tags** (CLAIM / OFFICIAL / CONFIRMED / REPORTED / SCHEDULED) and a
+  **sources footer**.
 
 Breadth check: six continents (Middle East, Asia, Europe, Americas, Africa,
 Oceania) and fields spanning conflict, security, disaster, politics, elections,
